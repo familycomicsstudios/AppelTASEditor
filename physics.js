@@ -1,4 +1,5 @@
 class AppelPhysics {
+    static REFERENCE_TPS = 30;
     static EXTRA_START_OBJ_TICK = true;
     static RESPAWN_PLAYER_STEP = true;
     static EYE_RANDOM = false;
@@ -204,10 +205,20 @@ class AppelPhysics {
         this.key_index = this.MAP.indexOf(70);
         this.mega_index = this.MAP.indexOf(85);
         this._timeAccumulator = 0;
+        this._stepScale = 1;
     }
 
     sfx(name) { (this.sounds || (this.sounds = [])).push(name); }
     drainSounds() { const s = this.sounds || []; this.sounds = []; return s; }
+
+    scaledAlpha(alpha) { return 1 - Math.pow(1 - alpha, this._stepScale); }
+
+    scaledAcceleration(acceleration, alpha) {
+        const retention = 1 - alpha;
+        const stepRetention = Math.pow(retention, this._stepScale);
+        if (Math.abs(alpha) < 1e-8) return acceleration * this._stepScale;
+        return acceleration * retention * (1 - stepRetention) / (alpha * stepRetention);
+    }
 
     particle(...entry) { (this.particleEvents || (this.particleEvents = [])).push(entry); }
     drainParticles() { const e = this.particleEvents || []; this.particleEvents = []; return e; }
@@ -216,6 +227,7 @@ class AppelPhysics {
         else this.particle(typ, dir === 2 ? x + dy : x - dx, dir === 2 ? y - dx : y - dy);
     }
     pressDust(ps, dir) {
+        if (this._isReferenceFrame === false) return;
         if (ps.is_falling < 1 && Math.abs(ps.PLAYER_SX) > 12 && (ps.PLAYER_SX > 0) === (dir > 0))
             this.particle('dust', ps.PLAYER_X, ps.PLAYER_Y + 2 - ps.PSZ[3], ps.TICK || 0);
     }
@@ -498,9 +510,9 @@ class AppelPhysics {
         const dir = playerState.PLAYER_SX > 0 ? 1 : -1;
 
         if (playerState.PLAYER_SX > 0) {
-            playerState.PLAYER_X += playerState.PLAYER_SX + playerState.PSZ[2];
+            playerState.PLAYER_X += playerState.PLAYER_SX * this._stepScale + playerState.PSZ[2];
         } else {
-            playerState.PLAYER_X += playerState.PLAYER_SX - playerState.PSZ[4];
+            playerState.PLAYER_X += playerState.PLAYER_SX * this._stepScale - playerState.PSZ[4];
         }
 
         this.overlap = -1;
@@ -541,7 +553,7 @@ class AppelPhysics {
                 playerState.PLAYER_DEATH = true;
             }
 
-            playerState.PLAYER_SX *= 0.5;
+            playerState.PLAYER_SX *= Math.pow(0.5, this._stepScale);
         }
 
         playerState.PLAYER_X += playerState.PLAYER_SX > 0 ? -playerState.PSZ[2] : playerState.PSZ[4];
@@ -576,12 +588,14 @@ class AppelPhysics {
 
     movePlayerY(playerState) {
         const saved_dy = playerState.PLAYER_SY;
+        const start_dy = playerState._stepStartSY ?? saved_dy;
+        const motion_dy = ((start_dy + saved_dy) * 0.5 * this._stepScale) + ((saved_dy - start_dy) * 0.5);
         const dir = playerState.PLAYER_SY > 0 ? 0 : 2;
 
         if (playerState.PLAYER_SY > 0) {
-            playerState.PLAYER_Y += playerState.PLAYER_SY + playerState.PSZ[1];
+            playerState.PLAYER_Y += motion_dy + playerState.PSZ[1];
         } else {
-            playerState.PLAYER_Y += playerState.PLAYER_SY - playerState.PSZ[3];
+            playerState.PLAYER_Y += motion_dy - playerState.PSZ[3];
         }
 
         this.overlap = -1;
@@ -667,7 +681,7 @@ class AppelPhysics {
 
     positionNow(playerState) {
         if (playerState.player_state === 3) {
-            playerState.direction += 22.5 * playerState.flipped;
+            playerState.direction += 22.5 * playerState.flipped * this._stepScale;
             playerState.direction = ((playerState.direction % 360) + 360) % 360;
             if (playerState.direction > 180) playerState.direction -= 360;
             return;
@@ -681,9 +695,9 @@ class AppelPhysics {
                 playerState.player_state = 0;
             } else {
                 if ((temp < 0) && !((temp === -180) && playerState.direction === 0)) {
-                    playerState.direction -= 30;
+                    playerState.direction -= 30 * this._stepScale;
                 } else {
-                    playerState.direction += 30;
+                    playerState.direction += 30 * this._stepScale;
                 }
                 return;
             }
@@ -692,7 +706,7 @@ class AppelPhysics {
         playerState.direction = (playerState.flipped + 1) * 90;
         if (playerState.direction > 180) playerState.direction -= 360;
 
-        if (playerState.PLAYER_INV > 0) playerState.PLAYER_INV -= 1;
+        if (playerState.PLAYER_INV > 0) playerState.PLAYER_INV = Math.max(0, playerState.PLAYER_INV - this._stepScale);
     }
 
 
@@ -734,11 +748,14 @@ class AppelPhysics {
 
     handle_player_left_right(playerState) {
         let maxSpeed = playerState.player_state === 2 ? 1.2 : 2.5;
+        const frictionAlpha = playerState.player_state === 3 && playerState.is_falling < 30
+            ? 0.2 * ((playerState.is_falling - 20) / 10)
+            : 0.2;
 
         if (playerState.PLAYER_NO_SLOW > 0) {
-            playerState.PLAYER_NO_SLOW -= 1;
+            playerState.PLAYER_NO_SLOW = Math.max(0, playerState.PLAYER_NO_SLOW - this._stepScale);
             if (playerState.is_falling < 1) {
-                playerState.PLAYER_SX *= 0.95;
+                playerState.PLAYER_SX *= Math.pow(0.95, this._stepScale);
             }
         } else {
             if (!(playerState.player_state === 3 && playerState.is_falling < 25)) {
@@ -751,13 +768,13 @@ class AppelPhysics {
                 if (playerWall !== null) {
                     if (playerWall !== 0) {
                         if (playerState.KEY_LEFT === 1) {
-                            playerState.PLAYER_SX -= maxSpeed;
+                            playerState.PLAYER_SX -= this.scaledAcceleration(maxSpeed, frictionAlpha);
                             playerState.PLAYER_DIR = -1;
                             this.pressDust(playerState, -1);
                             playerState.KEY_LEFT = 2;
                         }
                         if (playerState.KEY_RIGHT === 1) {
-                            playerState.PLAYER_SX += maxSpeed;
+                            playerState.PLAYER_SX += this.scaledAcceleration(maxSpeed, frictionAlpha);
                             playerState.PLAYER_DIR = 1;
                             this.pressDust(playerState, 1);
                             playerState.KEY_RIGHT = 2;
@@ -765,13 +782,13 @@ class AppelPhysics {
                     }
                 } else {
                     if (playerState.KEY_LEFT > 0) {
-                        playerState.PLAYER_SX -= maxSpeed;
+                        playerState.PLAYER_SX -= this.scaledAcceleration(maxSpeed, frictionAlpha);
                         playerState.PLAYER_DIR = -1;
                         this.pressDust(playerState, -1);
                         playerState.KEY_LEFT = 2;
                     }
                     if (playerState.KEY_RIGHT > 0) {
-                        playerState.PLAYER_SX += maxSpeed;
+                        playerState.PLAYER_SX += this.scaledAcceleration(maxSpeed, frictionAlpha);
                         playerState.PLAYER_DIR = 1;
                         this.pressDust(playerState, 1);
                         playerState.KEY_RIGHT = 2;
@@ -779,14 +796,14 @@ class AppelPhysics {
                 }
 
                 if (playerState.player_state === 3 && playerState.is_falling < 30) {
-                    playerState.PLAYER_SX += (playerState.friction_dx - playerState.PLAYER_SX) * (0.2 * ((playerState.is_falling - 20) / 10));
+                    playerState.PLAYER_SX += (playerState.friction_dx - playerState.PLAYER_SX) * this.scaledAlpha(0.2 * ((playerState.is_falling - 20) / 10));
                 } else {
                     const absSx = Math.abs(playerState.friction_dx - playerState.PLAYER_SX);
-                    if (absSx < 1) {
+                    if (absSx < this._stepScale) {
                         playerState.PLAYER_SX = playerState.friction_dx;
                     } else {
                         if (absSx > 2 || playerState.KEY_RIGHT > 0 || playerState.KEY_LEFT > 0) {
-                            playerState.PLAYER_SX += (playerState.friction_dx - playerState.PLAYER_SX) * 0.2
+                            playerState.PLAYER_SX += (playerState.friction_dx - playerState.PLAYER_SX) * this.scaledAlpha(0.2)
                         } else {
                             playerState.PLAYER_SX = playerState.friction_dx
                         }
@@ -808,6 +825,7 @@ class AppelPhysics {
         this.set_flipped(playerState, -playerWall);
 
         playerState.PLAYER_SY = 20;
+        playerState._stepStartSY = 20;
         playerState.PLAYER_SX = -10 * playerWall;
         playerState.player_wall = null;
         playerState.is_falling = 10;
@@ -842,6 +860,7 @@ class AppelPhysics {
                             playerState.KEY_UP = 2;
                             playerState.is_jumping = is_jumping + 1;
                             playerState.PLAYER_SY = 16;
+                            playerState._stepStartSY = 16;
                             this.sfx('jump');
                         }
                     }
@@ -854,7 +873,7 @@ class AppelPhysics {
             if (playerState.PLAYER_SY < 16) {
                 playerState.PLAYER_SY = 16;
             }
-            if ((playerState.extra_bounce || 0) < 1) playerState.is_jumping = is_jumping + 1;
+            if ((playerState.extra_bounce || 0) < 1) playerState.is_jumping = is_jumping + this._stepScale;
             playerState.KEY_UP = 2;
         }
     }
@@ -862,7 +881,8 @@ class AppelPhysics {
 
 
     handle_player_up_down(playerState) {
-        playerState.PLAYER_SY -= 1.7;
+        playerState._stepStartSY = playerState.PLAYER_SY;
+        playerState.PLAYER_SY -= 1.7 * this._stepScale;
         if (playerState.PLAYER_SY < -30) {
             playerState.PLAYER_SY = -30;
         }
@@ -870,9 +890,9 @@ class AppelPhysics {
         const playerWall = playerState.player_wall;
         if ((playerWall === 1 || playerWall === -1) && (playerState.PLAYER_SY < 0 || playerState.friction != 0)) {
             if (playerState.friction != 0) {
-                playerState.PLAYER_SY += 1.7
+                playerState.PLAYER_SY += 1.7 * this._stepScale
             }
-            playerState.PLAYER_SY += (playerState.friction_dy - playerState.PLAYER_SY) * 0.3;
+            playerState.PLAYER_SY += (playerState.friction_dy - playerState.PLAYER_SY) * this.scaledAlpha(0.3);
         }
 
         const extraBounce = playerState.extra_bounce || 0;
@@ -885,7 +905,7 @@ class AppelPhysics {
             }
             if (playerState.PLAYER_SY > 0 ) {
                 if (playerState.is_falling > 1 && playerState.player_state === 0) {
-                    playerState.PLAYER_SY = playerState.PLAYER_SY - 1;
+                    playerState.PLAYER_SY = playerState.PLAYER_SY - this._stepScale;
                 }
             } else {
                 if (playerState.player_state === 4) {
@@ -893,7 +913,7 @@ class AppelPhysics {
                 }
             }
         }
-        playerState.extra_bounce = extraBounce - 1;
+        playerState.extra_bounce = Math.max(0, extraBounce - this._stepScale);
 
         const playerStateVal = playerState.player_state;
         if (playerState.KEY_DOWN > 0) {
@@ -911,7 +931,7 @@ class AppelPhysics {
             }
         }
 
-        playerState.is_falling += 1;
+        playerState.is_falling += this._stepScale;
         this.movePlayerY(playerState);
     }
 
@@ -1082,6 +1102,7 @@ class AppelPhysics {
     }
 
     tickCrumble(playerState, idx, a, max, costume, inc){
+        inc *= this._stepScale;
         playerState.activeFrame[a] += inc;
         if (playerState.activeFrame[a] <= max) {
             if (playerState.activeFrame[a] % 1 < inc) {
@@ -1096,7 +1117,7 @@ class AppelPhysics {
                 this.particleXY(cr[ic - 3], cx, cy - 7.5, (cr[ic - 2] - 1.5) * 15, (cr[ic - 1] - 1.5) * 15, Math.floor(this.MAP_R[idx]));
             }
         } else {
-            playerState.activeFrame[a] += 0.5 - inc;
+            playerState.activeFrame[a] += 0.5 * this._stepScale - inc;
             if (playerState.activeFrame[a] > 80) {
                 if (Math.round(playerState.activeFrame[a] * 100) === 8050) {
                     const nx = ((idx % this.LSX + this.LSX) % this.LSX) * 60 + 30
@@ -1174,8 +1195,8 @@ class AppelPhysics {
                 playerState.PLAYER_DIR = ux / Math.abs(ux);
             }
         }
-        playerState.activeFrame[a] += 1;
-        if (frame + 1 === 25) {
+        playerState.activeFrame[a] += this._stepScale;
+        if (frame + this._stepScale >= 25) {
             this.MAP[idx] = 42; if (this._md) this._md.add(idx);
             playerState.activeIdx.splice(a, 1);
             playerState.activeTyp.splice(a, 1);
@@ -1323,10 +1344,10 @@ class AppelPhysics {
         const audible = distX < 4 && Math.abs(object.y - ps.CAM_Y) < 180;
         if (!object.state) {
             if (object.frame === 0 && audible) this.sfx('woosh' + distX);
-            object.speed += 2;
+            object.speed += 2 * this._stepScale;
             if (object.speed > 30) object.speed = 30;
-            object.nx += Math.round(object.dx * object.speed);
-            object.ny += Math.round(object.dy * object.speed);
+            object.nx += object.dx * object.speed * this._stepScale;
+            object.ny += object.dy * object.speed * this._stepScale;
             this.isSolidAtOBJ(object.nx + object.dx * object.width, object.ny + object.dy * object.height,
                 object.dir, 0, true);
             if (object.reach > 0) {
@@ -1348,9 +1369,9 @@ class AppelPhysics {
             }
             return;
         }
-        object.speed += (-4 - object.speed) * 0.05;
-        object.nx += Math.round(object.dx * object.speed);
-        object.ny += Math.round(object.dy * object.speed);
+        object.speed += (-4 - object.speed) * this.scaledAlpha(0.05);
+        object.nx += object.dx * object.speed * this._stepScale;
+        object.ny += object.dy * object.speed * this._stepScale;
         this.isSolidAtOBJ(object.nx - object.dx * object.width, object.ny - object.dy * object.height,
             (((object.dir + 3) % 4 + 4) % 4) - 1, 0, true);
         if (this.overlap != null) {
@@ -1376,15 +1397,15 @@ class AppelPhysics {
                 }
             }
 
-            object.frictionx = object.nx - object.x;
-            object.frictiony = object.ny - object.y;
+            object.frictionx = (object.nx - object.x) / this._stepScale;
+            object.frictiony = (object.ny - object.y) / this._stepScale;
 
             object.x = object.nx;
             object.y = object.ny;
 
             if (object.group != null && playerState.GROUP[object.group - 1] === "hold") continue;
 
-            object.frame -= 1;
+            object.frame -= this._stepScale;
             if (object.frame > 0) continue;
 
             if (object.crusher) { this.dropObj(object, playerState); continue; }
@@ -1404,8 +1425,8 @@ class AppelPhysics {
                     this.accelerateDx(object, -1);
                 }
             }
-            object.nx += Math.round(object.dx);
-            object.ny += Math.round(object.dy);
+            object.nx += object.dx * this._stepScale;
+            object.ny += object.dy * this._stepScale;
 
             if (this.overlap != null) {
                 if (this.collide) {
@@ -1424,7 +1445,7 @@ class AppelPhysics {
 
     accelerateDx(object, mul) {
         if ((object.dx * mul) < object.speed) {
-            object.dx += object.acc * mul;
+            object.dx += object.acc * mul * this._stepScale;
             if (object.dx * mul > object.speed) {
                 object.dx = object.speed * mul;
             }
@@ -1444,7 +1465,7 @@ class AppelPhysics {
 
     accelerateDy(object, mul) {
         if ((object.dy * mul) < object.speed) {
-            object.dy += object.acc * mul;
+            object.dy += object.acc * mul * this._stepScale;
             if (object.dy * mul > object.speed) {
                 object.dy = object.speed * mul;
             }
@@ -1640,8 +1661,8 @@ class AppelPhysics {
             ps.PLAYER_X += o.nx - o.mx;
             ps.PLAYER_Y += o.ny - o.my;
         }
-        o.frictionx = o.nx - o.mx;
-        o.frictiony = o.ny - o.my;
+        o.frictionx = (o.nx - o.mx) / this._stepScale;
+        o.frictiony = (o.ny - o.my) / this._stepScale;
         o.mx = o.nx; o.my = o.ny;
         o.x = o.nx; o.y = o.ny;
         o.nosolid = false;
@@ -1652,9 +1673,9 @@ class AppelPhysics {
         if (S.scCompare(o.frame, 1) < 0) {
             if (S.scCompare(o.frame, 0) < 0) {
                 if (S.scCompare(o.frame, -999) === 0) {
-                    o.dy += -1.5;
+                    o.dy += -1.5 * this._stepScale;
                     if (o.dy < -30) o.dy = -30;
-                    o.ny += o.dy;
+                    o.ny += o.dy * this._stepScale;
                     const ov = this.burthaProbe([[o.nx - 15, o.ny - 60], [o.nx - 45, o.ny - 60],
                                                  [o.nx + 45, o.ny - 60], [o.nx + 15, o.ny - 60]]);
                     if (ov === null) { o.my = o.ny; return; }
@@ -1664,7 +1685,7 @@ class AppelPhysics {
                     ps.SHAKE = 20;
                     this.sfx('Boom');
                 }
-                o.frame = S.scNum(o.frame) + 1;
+                o.frame = S.scNum(o.frame) + this._stepScale;
                 return;
             }
             if (Math.abs(ps.PLAYER_X - o.mx) > 160) return;
@@ -1678,9 +1699,10 @@ class AppelPhysics {
             const ov = this.burthaProbe(pts);
             if (ov !== null && ov > 0) { o.frame = -15; return; }
         }
-        o.frame = S.scNum(o.frame) + 1;
+        const previousFrame = S.scNum(o.frame);
+        o.frame = previousFrame + this._stepScale;
         if (o.frame < 50) return;
-        if (o.frame === 50) {
+        if (previousFrame < 50) {
             this.sfx('woosh1');
             o.direction = 45 - 45 * o.dir;
             o.nx += 60 * o.dir;
@@ -1689,7 +1711,7 @@ class AppelPhysics {
         }
         o.nosolid = true;
         if (o.frame < 60) {
-            o.direction += 9 * o.dir;
+            o.direction += 9 * o.dir * this._stepScale;
             return;
         }
         o.direction = 0;
@@ -1802,7 +1824,7 @@ class AppelPhysics {
             if (gi >= 0 && ps.GROUP[parseFloat(s.cmds[gi + 1]) - 1] !== "hold") s.state = '';
         }
 
-        const spin = ((s.sawTyp === 4) === ((s.dx - s.dy) > 0)) ? -7 : -5;
+        const spin = (((s.sawTyp === 4) === ((s.dx - s.dy) > 0)) ? -7 : -5) * this._stepScale;
         s.direction = SawTouch._wrapDir(s.direction + spin);
         if (Math.abs(ps.PLAYER_X - s.x) < 128 && Math.abs(ps.PLAYER_Y - s.y) < 128) {
             const size = ps.player_state === 2 ? 95 : 100;
@@ -1814,21 +1836,21 @@ class AppelPhysics {
         const m = AppelPhysics.mod(s.dir, 4);
         if (m < 2) {
             if (s.dir === 0) {
-                s.dy += (4 - s.dy) * 0.05;
+                s.dy += (4 - s.dy) * this.scaledAlpha(0.05);
                 this.isSolidAtOBJ(s.x, s.y + 57, 0, 0, true);
             } else {
-                s.dx += (4 - s.dx) * 0.05;
+                s.dx += (4 - s.dx) * this.scaledAlpha(0.05);
                 this.isSolidAtOBJ(s.x + 57, s.y, 0, 0, true);
             }
         } else if (s.dir === 2) {
-            s.dy += (-4 - s.dy) * 0.05;
+            s.dy += (-4 - s.dy) * this.scaledAlpha(0.05);
             this.isSolidAtOBJ(s.x, s.y - 57, 0, 0, true);
         } else {
-            s.dx += (-4 - s.dx) * 0.05;
+            s.dx += (-4 - s.dx) * this.scaledAlpha(0.05);
             this.isSolidAtOBJ(s.x - 57, s.y, 0, 0, true);
         }
-        s.x += s.dx;
-        s.y += s.dy;
+        s.x += s.dx * this._stepScale;
+        s.y += s.dy * this._stepScale;
         if (this.overlap !== null && this.overlap > 0) s.dir = AppelPhysics.mod(s.dir + 2, 4);
     }
 
@@ -1944,14 +1966,14 @@ class AppelPhysics {
             }
             if (AppelPhysics.mod(w.frame - 20, 36) + temp > 35.99 &&
                 Math.abs(w.x - ps.CAM_X) < 240 && Math.abs(w.y - ps.CAM_Y) < 180) this.sfx('blip2');
-            w.frame += temp;
-            w.dx += ((w.dir * temp) - w.dx) * 0.05;
+            w.frame += temp * this._stepScale;
+            w.dx += ((w.dir * temp) - w.dx) * this.scaledAlpha(0.05);
             schk = 0;
         } else {
             schk = 4;
             if (w.state === 'squish') {
-                w.dx += (0 - w.dx) * 0.2;
-                w.frame += 1;
+                w.dx += (0 - w.dx) * this.scaledAlpha(0.2);
+                w.frame += this._stepScale;
                 if (w.frame > 10) {
                     if (w.wTyp === 2) {
                         this.sfx('squish'); w.dead = true;
@@ -1962,8 +1984,8 @@ class AppelPhysics {
                 }
             }
         }
-        w.dy += -1;
-        w.y += w.dy;
+        w.dy += -1 * this._stepScale;
+        w.y += w.dy * this._stepScale;
         this.mobOv = null;
         this.mobSolid(w.x + w.dir * 11, w.y - 1, 2, 4, false);
         this.mobSolid(w.x + w.dir * -11, w.y - 1, 2, 4, false);
@@ -1974,7 +1996,7 @@ class AppelPhysics {
         this.mobOv = null;
         this.mobSolid(w.x + (w.dx + w.dir * 11), w.y - 1, w.dir, 0, true);
         if (this.mobOv === null) {
-            w.x += w.dx;
+            w.x += w.dx * this._stepScale;
         } else {
             w.direction = w.dir * -90;
             w.dx = 0;
@@ -2089,9 +2111,9 @@ class AppelPhysics {
 
     _wormStep(w) {
         const S = AppelPhysics, sin = S.scSin, cos = S.scCos;
-        w.frame = S.scNum(w.frame) + 1;
+        w.frame = S.scNum(w.frame) + this._stepScale;
         if (w.frame < 1) return;
-        w.frame = 0;
+        w.frame -= 1;
         if (w.state === 'curl') {
             w.state = '';
             w.uy = 3;
@@ -2099,10 +2121,10 @@ class AppelPhysics {
             w.dx = sin(w.direction + w.ux);
             w.dy = cos(w.direction + w.ux);
             w.dir = Math.round(S.mod(((w.direction + w.ux) / 90) + 1, 4) - 1);
-            w.x += 10 * sin(w.direction);
-            w.y += 10 * cos(w.direction);
-            w.x += 24 * w.dx;
-            w.y += 24 * w.dy;
+            w.x += 10 * sin(w.direction) * this._stepScale;
+            w.y += 10 * cos(w.direction) * this._stepScale;
+            w.x += 24 * w.dx * this._stepScale;
+            w.y += 24 * w.dy * this._stepScale;
             const ov = this.wormSolid(w.x, w.y, w.dir);
             if (ov !== null) {
                 const o = -3 - ov;
@@ -2111,11 +2133,11 @@ class AppelPhysics {
             }
             return;
         }
-        if (w.uy > 0) w.uy -= 1;
-        else if (w.uy < 0) w.uy += 1;
+        if (w.uy > 0) w.uy = Math.max(0, w.uy - this._stepScale);
+        else if (w.uy < 0) w.uy = Math.min(0, w.uy + this._stepScale);
         if (this.wormSolid(w.x + 4 * w.dx, w.y + 4 * w.dy, w.dir) === null) w.state = 'curl';
-        w.x += 10 * sin(w.direction);
-        w.y += 10 * cos(w.direction);
+        w.x += 10 * sin(w.direction) * this._stepScale;
+        w.y += 10 * cos(w.direction) * this._stepScale;
         const ov = this.wormSolid(w.x, w.y, w.direction / 90);
         if (ov !== null) {
             const o = -3 - ov;
@@ -2126,8 +2148,8 @@ class AppelPhysics {
             w.dy = cos(w.direction + w.ux);
             w.dir = Math.round(S.mod(((w.direction + w.ux) / 90) + 1, 4) - 1);
             w.uy = -3;
-            w.x += 23 * sin(w.direction);
-            w.y += 23 * cos(w.direction);
+            w.x += 23 * sin(w.direction) * this._stepScale;
+            w.y += 23 * cos(w.direction) * this._stepScale;
         }
     }
 
@@ -2256,9 +2278,9 @@ class AppelPhysics {
 
         const onStage = () => Math.abs(w.x - ps.CAM_X) < 270 && Math.abs(w.y - ps.CAM_Y) < 200;
         if (w.frame < 60) {
-            w.frame = S.scNum(w.frame) + 1;
+            w.frame = S.scNum(w.frame) + this._stepScale;
             if (w.frame < 60) {
-                if (w.frame > 30) w.direction = S.wrapDir(w.direction + 15);
+                if (w.frame > 30) w.direction = S.wrapDir(w.direction + 15 * this._stepScale);
                 return;
             }
             w.dx = w.ux;
@@ -2271,13 +2293,13 @@ class AppelPhysics {
             if (onStage()) this.sfx('launcher');
         }
         if (w.dir > 0) {
-            if (w.dir === 1) { w.x += w.dx; w.dx += 0.5; }
-            else { w.y += w.dy; w.dy += -0.5; }
+            if (w.dir === 1) { w.x += w.dx * this._stepScale; w.dx += 0.5 * this._stepScale; }
+            else { w.y += w.dy * this._stepScale; w.dy += -0.5 * this._stepScale; }
         } else {
-            if (w.dir === -1) { w.x += w.dx; w.dx += -0.5; }
-            else { w.y += w.dy; w.dy += 0.5; }
+            if (w.dir === -1) { w.x += w.dx * this._stepScale; w.dx += -0.5 * this._stepScale; }
+            else { w.y += w.dy * this._stepScale; w.dy += 0.5 * this._stepScale; }
         }
-        w.direction = S.wrapDir(w.direction + w.speed);
+        w.direction = S.wrapDir(w.direction + w.speed * this._stepScale);
         if (Math.abs(w.dx + w.dy) > Math.abs(w.ux + w.uy)) {
             const ci = w.cmds.indexOf('d');
             w.frame = 0;
@@ -2466,11 +2488,11 @@ class AppelPhysics {
             const temp = w.speed;
             if (!X && S.mod(w.frame - 20, 36) + temp > 35.99 &&
                 Math.abs(w.x - ps.CAM_X) < 240 && Math.abs(w.y - ps.CAM_Y) < 180) this.sfx('blip2');
-            w.frame += temp;
-            w.dx += ((w.dir * temp) - w.dx) * 0.05;
+            w.frame += temp * this._stepScale;
+            w.dx += ((w.dir * temp) - w.dx) * this.scaledAlpha(0.05);
         }
-        w.dy += -1;
-        w.y += w.dy;
+        w.dy += -1 * this._stepScale;
+        w.y += w.dy * this._stepScale;
         this.mobOv = null;
         this.mobSolid(w.x + w.dir * 11, w.y - 1, 2, 4, false);
         this.mobSolid(w.x + w.dir * -11, w.y - 1, 2, 4, false);
@@ -2479,11 +2501,11 @@ class AppelPhysics {
             w.dy = 0;
             if (this._pipRnd(w, 1, 15) === 1) w.dy = this._pipRnd(w, 5, 8);
         }
-        if (w.delay > 0) { w.delay -= 1; return; }
+        if (w.delay > 0) { w.delay = Math.max(0, w.delay - this._stepScale); return; }
         this.mobOv = null;
         this.mobSolid(w.x + (w.dx + w.dir * 11), w.y - 1, w.dir, 0, false);
         if (this.mobOv === null) {
-            w.x += w.dx;
+            w.x += w.dx * this._stepScale;
         } else {
             if (w.dy === 0) {
                 this.mobOv = null;
@@ -2704,8 +2726,9 @@ class AppelPhysics {
             this._maxCamXMap = this.MAP;
         }
         if (!ps.PLAYER_DEATH) {
-            ps.CAM_X += Math.round((ps.PLAYER_X - ps.CAM_X) * 0.2);
-            ps.CAM_Y += Math.round((ps.PLAYER_Y - (ps.CAM_Y - 8)) * 0.2);
+            const cameraAlpha = this.scaledAlpha(0.2);
+            ps.CAM_X += (ps.PLAYER_X - ps.CAM_X) * cameraAlpha;
+            ps.CAM_Y += (ps.PLAYER_Y - (ps.CAM_Y - 8)) * cameraAlpha;
             if (ps.CAM_X > this._maxCamX) ps.CAM_X = this._maxCamX;
         }
         if (Math.abs(ps.SHAKE || 0) > 0.5 && ((ps.TICK || 0) % 2) === 0) {
@@ -2844,7 +2867,7 @@ class AppelPhysics {
 
     explodeFrame(ps, inputKeys) {
         const ex = ps.EXPLODE;
-        ex.n++;
+        ex.n += this._stepScale;
         const readKeys = ex.prevKeys;
         this.applyKeys(ps, readKeys);
         if (ex.n === 1 && ps.KEY_UP === 1) ps.KEY_UP = 2;
@@ -2856,7 +2879,7 @@ class AppelPhysics {
                 return fin.PLAYER_DEATH ? fin : this.tick(fin, inputKeys);
             }
         }
-        ps.TICK = (ps.TICK || 0) + 1;
+        ps.TICK = (ps.TICK || 0) + this._stepScale;
         ps.PLAYER_DEATH = true;
         this.scrollCamera(ps);
         ps.PLAYER_DEATH = false;
@@ -2942,7 +2965,7 @@ class AppelPhysics {
 
         if (playerState.EXPLODE) return this.explodeFrame(playerState, inputKeys);
 
-        playerState.TICK = (playerState.TICK || 0) + 1;
+        playerState.TICK = (playerState.TICK || 0) + this._stepScale;
         playerState._lastInput = inputKeys;
 
         this.applyKeys(playerState, inputKeys);
@@ -2960,17 +2983,23 @@ class AppelPhysics {
         return playerState;
     }
 
-    advance(playerState, deltaTime, inputProvider, afterStep) {
+    advance(playerState, deltaTime, inputProvider, afterStep, physicsFPS = 30, maxCatchUpSteps = 5) {
         if (!Number.isFinite(deltaTime) || deltaTime <= 0) {
             return { playerState, steps: 0 };
         }
 
-        const tickDuration = 1000 / 30;
-        this._timeAccumulator += deltaTime;
+        const rate = Number.isFinite(physicsFPS) ? Math.min(240, Math.max(1, physicsFPS)) : 30;
+        const stepLimit = Number.isFinite(maxCatchUpSteps) ? Math.max(1, Math.floor(maxCatchUpSteps)) : 5;
+        const tickDuration = 1000 / rate;
+        this._stepScale = AppelPhysics.REFERENCE_TPS / rate;
+        const maxCatchUpTime = tickDuration * stepLimit;
+        this._timeAccumulator = Math.min(this._timeAccumulator + deltaTime, maxCatchUpTime);
         let steps = 0;
 
-        while (this._timeAccumulator + 1e-7 >= tickDuration && steps < 240) {
+        while (this._timeAccumulator + 1e-7 >= tickDuration && steps < stepLimit) {
             const inputKeys = typeof inputProvider === 'function' ? inputProvider() : inputProvider;
+            const previousTick = playerState.TICK || 0;
+            this._isReferenceFrame = Math.floor(previousTick + this._stepScale + 1e-9) > Math.floor(previousTick + 1e-9);
             playerState = this.tick(playerState, inputKeys);
             if (typeof afterStep === 'function') {
                 playerState = afterStep(playerState) || playerState;

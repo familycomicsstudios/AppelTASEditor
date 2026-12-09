@@ -61,7 +61,8 @@
     </div>
     <details id="settings">
         <summary>Settings</summary>
-        <label class="setting-row">FPS <input type="number" id="fpsInput" value="30" min="1" max="240"></label>
+        <label class="setting-row">Render FPS <input type="number" id="fpsInput" value="30" min="1" max="240"></label>
+        <label class="setting-row" title="Physics updates per second; movement and durations are scaled from a 30 Hz reference">Physics FPS <input type="number" id="physicsFpsInput" value="30" min="1" max="240"></label>
         <label class="setting-row" title="Stage width used to select hitbox precision">Screen width <span><input type="number" id="screenWidthInput" min="120" max="16000"><span id="screenMipInfo"></span></span></label>
     </details>
     <canvas id="gameCanvas"></canvas>
@@ -83,17 +84,29 @@
         const params = new URLSearchParams(window.location.search);
         const game = new Game('gameCanvas');
         const fpsInput = document.getElementById('fpsInput');
+        const physicsFpsInput = document.getElementById('physicsFpsInput');
         try {
             const savedFPS = Number(localStorage.getItem('appel.game.fps'));
             if (savedFPS >= 1 && savedFPS <= 240) fpsInput.value = savedFPS;
+            const savedPhysicsFPS = Number(localStorage.getItem('appel.game.physicsFps'));
+            if (savedPhysicsFPS >= 1 && savedPhysicsFPS <= 240) physicsFpsInput.value = savedPhysicsFPS;
         } catch (_) {}
         game.setFPS(fpsInput.value);
+        game.setPhysicsFPS(physicsFpsInput.value);
         fpsInput.addEventListener('change', () => {
             if (game.setFPS(fpsInput.value)) {
                 fpsInput.value = game.fps;
                 try { localStorage.setItem('appel.game.fps', game.fps); } catch (_) {}
             } else {
                 fpsInput.value = game.fps;
+            }
+        });
+        physicsFpsInput.addEventListener('change', () => {
+            if (game.setPhysicsFPS(physicsFpsInput.value)) {
+                physicsFpsInput.value = game.physicsFPS;
+                try { localStorage.setItem('appel.game.physicsFps', game.physicsFPS); } catch (_) {}
+            } else {
+                physicsFpsInput.value = game.physicsFPS;
             }
         });
         const levelBox = document.getElementById('levelCode');

@@ -18,6 +18,7 @@ class Game {
         this.camera = { x: 0, y: 0, zoom: 1.25};
         this.keys = {};
         this.tick = 0;
+        this._gameFrameTime = 0;
         this.gameState = "LOADING";
 
         this.profiler = new PerformanceMonitor();
@@ -28,6 +29,7 @@ class Game {
 
         this.intervalId = null;
         this.fps = 30;
+        this.physicsFPS = 30;
 
         this.decodedReplayCode = null;
 
@@ -43,6 +45,7 @@ class Game {
         this.gameState = "LOADING";
         this.assetsLoadedCount = 0;
         this.tick = 0;
+        this._gameFrameTime = 0;
         this.camera = { x: 0, y: 0, zoom: 1.25 };
         this.decodedReplayCode = (replayCode && replayCode.trim()) ? decodeReplayCode(replayCode.trim()) : null;
         if (replayCode && replayCode.trim()) AppelPhysics.setEyeSpin(AppelPhysics.parseEyeSpin(decodeReplaySlot(replayCode.trim())));
@@ -100,6 +103,14 @@ class Game {
         return true;
     }
 
+    setPhysicsFPS(fps) {
+        const value = Number(fps);
+        if (!Number.isFinite(value) || value < 1 || value > 240) return false;
+        this.physicsFPS = value;
+        if (this.physics) this.physics._timeAccumulator = 0;
+        return true;
+    }
+
     checkLoadStatus() {
         if (this.assetsLoadedCount >= this.totalAssets) {
             this.gameState = "PLAY";
@@ -133,12 +144,12 @@ class Game {
 
     getInputKeys() {
         if (this.gameState === "WIN") {return ""}
+        return (this.decodedReplayCode ? (this.decodedReplayCode[this.tick] || '') : '') + this.getLiveInputKeys();
+    }
+
+    getLiveInputKeys() {
+        if (this.gameState === "WIN") return '';
         let keys = '';
-
-
-        if (this.decodedReplayCode) {
-            keys = this.decodedReplayCode[this.tick] || '';
-        }
 
         if (this.keys['KeyD'] || this.keys['ArrowRight'] || this.keys['KeyL']) {
             keys += 'D';
@@ -163,8 +174,11 @@ class Game {
             this.playerState,
             deltaTime,
             () => {
-                const inputKeys = this.getInputKeys();
-                this.tick++;
+                const inputKeys = this.decodedReplayCode
+                    ? (this.decodedReplayCode[this.tick] || '') + this.getLiveInputKeys()
+                    : this.getInputKeys();
+                this._gameFrameTime += AppelPhysics.REFERENCE_TPS / this.physicsFPS;
+                this.tick = Math.floor(this._gameFrameTime + 1e-9);
                 return inputKeys;
             },
             playerState => {
@@ -173,8 +187,9 @@ class Game {
 
                 const targetCameraX = playerState.PLAYER_X;
                 const targetCameraY = playerState.PLAYER_Y;
-                this.camera.x += (targetCameraX - this.camera.x) * 0.2;
-                this.camera.y += ((targetCameraY - this.camera.y) + 8) * 0.2;
+                const cameraAlpha = 1 - Math.pow(0.8, AppelPhysics.REFERENCE_TPS / this.physicsFPS);
+                this.camera.x += (targetCameraX - this.camera.x) * cameraAlpha;
+                this.camera.y += ((targetCameraY - this.camera.y) + 8) * cameraAlpha;
 
                 if (playerState.PLAYER_DEATH) {
                     console.log("Player died!");
@@ -187,7 +202,9 @@ class Game {
                     this.gameState = "WIN";
                 }
                 return playerState;
-            }
+            },
+            this.physicsFPS,
+            Math.min(240, Math.max(5, Math.ceil(this.physicsFPS / this.fps) * 2))
         );
 
         this.playerState = result.playerState;
