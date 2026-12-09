@@ -203,6 +203,7 @@ class AppelPhysics {
         this._temp_coords = [0, 0];
         this.key_index = this.MAP.indexOf(70);
         this.mega_index = this.MAP.indexOf(85);
+        this._timeAccumulator = 0;
     }
 
     sfx(name) { (this.sounds || (this.sounds = [])).push(name); }
@@ -2957,6 +2958,28 @@ class AppelPhysics {
         this.settleDeath(playerState);
 
         return playerState;
+    }
+
+    advance(playerState, deltaTime, inputProvider, afterStep) {
+        if (!Number.isFinite(deltaTime) || deltaTime <= 0) {
+            return { playerState, steps: 0 };
+        }
+
+        const tickDuration = 1000 / 30;
+        this._timeAccumulator += deltaTime;
+        let steps = 0;
+
+        while (this._timeAccumulator + 1e-7 >= tickDuration && steps < 240) {
+            const inputKeys = typeof inputProvider === 'function' ? inputProvider() : inputProvider;
+            playerState = this.tick(playerState, inputKeys);
+            if (typeof afterStep === 'function') {
+                playerState = afterStep(playerState) || playerState;
+            }
+            this._timeAccumulator -= tickDuration;
+            steps++;
+        }
+
+        return { playerState, steps };
     }
 
     createDefaultGameState(obj, x = 128.0, y = 280.0, group = null, spawnIdx = null, respawn = false, carry = null) {

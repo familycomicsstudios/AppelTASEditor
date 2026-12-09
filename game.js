@@ -87,7 +87,7 @@ class Game {
                     this.checkLoadStatus();
                     this.drawLoadingScreen();
                 } else {
-                    this.gameLoop();
+                    this.gameLoop(delta);
                 }
             }
         }, 1);
@@ -156,31 +156,42 @@ class Game {
         return keys;
     }
 
-    update() {
-        if (!this.physics || !this.playerState) return;
+    update(deltaTime = 1000 / 30) {
+        if (!this.physics || !this.playerState) return 0;
 
-        const inputKeys = this.getInputKeys();
+        const result = this.physics.advance(
+            this.playerState,
+            deltaTime,
+            () => {
+                const inputKeys = this.getInputKeys();
+                this.tick++;
+                return inputKeys;
+            },
+            playerState => {
+                this.physics.drainParticles();
+                if (this.sounds) this.sounds.flush(this.physics);
 
-        this.playerState = this.physics.tick(this.playerState, inputKeys);
-        this.physics.drainParticles();
-        if (this.sounds) this.sounds.flush(this.physics);
+                const targetCameraX = playerState.PLAYER_X;
+                const targetCameraY = playerState.PLAYER_Y;
+                this.camera.x += (targetCameraX - this.camera.x) * 0.2;
+                this.camera.y += ((targetCameraY - this.camera.y) + 8) * 0.2;
 
-        const targetCameraX = this.playerState.PLAYER_X
-        const targetCameraY = this.playerState.PLAYER_Y;
+                if (playerState.PLAYER_DEATH) {
+                    console.log("Player died!");
+                    playerState = this.physics.beginExplosion(playerState);
+                    if (this.sounds) this.sounds.flush(this.physics);
+                }
 
-        this.camera.x += (targetCameraX - this.camera.x) * 0.2;
-        this.camera.y += ((targetCameraY - this.camera.y) + 8) * 0.2;
+                if (this.physics.isFlagAt(playerState.PLAYER_X, playerState.PLAYER_Y)) {
+                    console.log("Player won!");
+                    this.gameState = "WIN";
+                }
+                return playerState;
+            }
+        );
 
-        if (this.playerState.PLAYER_DEATH) {
-            console.log("Player died!");
-            this.playerState = this.physics.beginExplosion(this.playerState);
-            if (this.sounds) this.sounds.flush(this.physics);
-        }
-
-        if (this.physics.isFlagAt(this.playerState.PLAYER_X, this.playerState.PLAYER_Y)) {
-            console.log("Player won!");
-            this.gameState = "WIN";
-        }
+        this.playerState = result.playerState;
+        return result.steps;
     }
 
     drawEntities() {
@@ -226,12 +237,12 @@ class Game {
         }
     }
 
-    gameLoop() {
+    gameLoop(deltaTime = 1000 / 30) {
         this.profiler.start('Total Frame');
         this.profiler.tick();
 
         this.profiler.start('Physics');
-        this.update();
+        this.update(deltaTime);
         this.profiler.end('Physics');
 
         if (this.levelData) {
@@ -243,9 +254,6 @@ class Game {
         this.profiler.start('Render: Player');
         this.drawEntities();
         this.profiler.end('Render: Player');
-
-        this.tick += 1;
-
 
         this.profiler.draw(this.ctx);
 
