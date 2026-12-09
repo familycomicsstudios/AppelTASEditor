@@ -768,13 +768,13 @@ class AppelPhysics {
                 if (playerWall !== null) {
                     if (playerWall !== 0) {
                         if (playerState.KEY_LEFT === 1) {
-                            playerState.PLAYER_SX -= this.scaledAcceleration(maxSpeed, frictionAlpha);
+                            playerState.PLAYER_SX -= maxSpeed;
                             playerState.PLAYER_DIR = -1;
                             this.pressDust(playerState, -1);
                             playerState.KEY_LEFT = 2;
                         }
                         if (playerState.KEY_RIGHT === 1) {
-                            playerState.PLAYER_SX += this.scaledAcceleration(maxSpeed, frictionAlpha);
+                            playerState.PLAYER_SX += maxSpeed;
                             playerState.PLAYER_DIR = 1;
                             this.pressDust(playerState, 1);
                             playerState.KEY_RIGHT = 2;
